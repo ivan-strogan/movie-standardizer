@@ -143,6 +143,10 @@ def run(
 
     # Stage 6: encode (dry_run runs CRF probe but skips full encode)
     print()
+    title_tag = movie_info.title
+    if movie_info.year:
+        title_tag = f"{movie_info.title} ({movie_info.year})"
+
     success = encode(
         probe_result,
         audio_tracks,
@@ -150,6 +154,7 @@ def run(
         dry_run=dry_run,
         on_progress=on_progress,
         subtitle_overrides=subtitle_overrides,
+        movie_title=title_tag,
     )
 
     if not success:
