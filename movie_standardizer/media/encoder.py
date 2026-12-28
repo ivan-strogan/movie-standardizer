@@ -18,7 +18,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import framerate
+from . import framerate, verify
 from .audio import AudioOutputTrack, build_audio_args
 from .streams import ProbeResult
 from .. import config
@@ -153,6 +153,12 @@ def encode(
         return False
 
     print(f"\r{' ' * 80}\r", end="", flush=True)
+    ok, reason = verify.verify(input_path, tmp_path, duration_secs,
+                               len(result.audio), expected_audio=audio_tracks)
+    if not ok:
+        _cleanup(tmp_path)
+        print(f"  ERROR: output failed verification: {reason}", flush=True)
+        return False
     tmp_path.rename(output_path)
     out_mb = output_path.stat().st_size / (1024 * 1024)
     ratio  = output_path.stat().st_size / input_size if input_size > 0 else 0

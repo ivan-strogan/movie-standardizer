@@ -94,6 +94,11 @@ LANG_DETECT_MODEL = "small"
 # same codec + same language tag + same channel count already seen in the file.
 # Never drop based on language tag alone — most torrents leave language as 'und'.
 
+# ── Verification ──────────────────────────────────────────────────────────────
+
+# Maximum allowed duration difference (seconds) between source and output.
+DURATION_TOLERANCE_SECS = 0.5
+
 # ── Source done marker ────────────────────────────────────────────────────────
 
 SOURCE_DONE_SUFFIX = "_done"
