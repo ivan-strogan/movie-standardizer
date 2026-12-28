@@ -38,7 +38,7 @@ def test_parse_rate():
 def _cmd(fps_target):
     video = VideoStream(0, "h264", 1920, 1080, "25", 8, True)
     result = ProbeResult(Path("/in.mkv"), video, [], [], 100.0, 1)
-    return _build_command(Path("/in.mkv"), Path("/out.mkv"), [], result, 30, None, fps_target)
+    return _build_command(Path("/in.mkv"), Path("/out.mkv"), [], result, 30, None, None, fps_target)
 
 
 def test_filter_added_for_odd_rate():

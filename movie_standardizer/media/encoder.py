@@ -67,6 +67,7 @@ def encode(
     dry_run:            bool = False,
     on_progress=None,
     subtitle_overrides: list[dict] | None = None,
+    movie_title:        str | None = None,
 ) -> bool:
     """Encode result.path -> output_path.
 
@@ -119,7 +120,7 @@ def encode(
     print(f"  Frame rate: {framerate.describe(src_fps, fps_target)}", flush=True)
 
     cmd = _build_command(input_path, tmp_path, audio_tracks, result, crf,
-                         subtitle_overrides, fps_target)
+                         subtitle_overrides, movie_title, fps_target)
 
     if dry_run:
         print(f"  [dry-run] CRF={crf} codec={source_codec}")
@@ -177,6 +178,7 @@ def _build_command(
     result:             ProbeResult,
     crf:                int,
     subtitle_overrides: list[dict] | None = None,
+    movie_title:        str | None = None,
     fps_target:         str | None = None,
 ) -> list[str]:
     cmd = [
@@ -207,9 +209,10 @@ def _build_command(
     cmd += [
         "-map_metadata", "0",
         "-map_chapters", "0",
-        "-y",
-        str(output_path),
     ]
+    if movie_title:
+        cmd += ["-metadata", f"title={movie_title}"]
+    cmd += ["-y", str(output_path)]
 
     return cmd
 
