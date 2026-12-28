@@ -59,9 +59,9 @@ SQLite DB  (classifications.db)
 
 2. **Analyzes streams** — probes the source file with ffprobe, classifies every audio, video, and subtitle track.
 
-3. **Processes audio** — detects the real language of every track from the audio itself, keeps only English and Russian, forces 48 kHz AC3/EAC3, sets standard titles and tags, and picks the default track from the movie's language. See the audio rules below.
+3. **Processes audio** — detects the real language of every track from the audio itself, keeps only English and Russian, forces 48 kHz AC3/EAC3, turns stereo AC3 into AAC, sets standard titles and tags, and picks the default track from the movie's language. See the audio rules below.
 
-4. **Encodes video to AV1** — uses SVT-AV1 via ffmpeg. Before the full encode, extracts 10 one-minute clips spread across the film to find the optimal CRF that guarantees the output is smaller than the source. The full encode (video + audio + subs in one pass) then runs with that CRF.
+4. **Encodes video to AV1** — uses SVT-AV1 via ffmpeg. Before the full encode, extracts 10 one-minute clips spread across the film to find the optimal CRF that guarantees the output is smaller than the source. The full encode (video + audio + subs in one pass) then runs with that CRF. Odd frame rates are snapped to 23.976 or 29.97 fps, and the finished file is verified (AV1 codec, duration, audio tracks, tags, chapters) before the job counts as done.
 
 5. **Outputs a standardized MKV** named after the movie:
    - `Movie Title (Year) [resolution]` — when main audio is AAC
@@ -192,8 +192,9 @@ Duplicates (same codec + language + channel count) are removed **after** detecti
 |---|---|
 | AAC 5.1 or more | Encode to AC3 5.1 @ 640 kbps, 48 kHz |
 | AAC / MP3 stereo or mono | Stream copy |
-| AC3 / EAC3 at 48 kHz | Stream copy |
-| AC3 / EAC3 not at 48 kHz | Re-encode to AC3 at 48 kHz (44.1 kHz AC3 skips and loses sync on TVs) |
+| AC3 / EAC3 stereo or mono | Encode to AAC @ 192k (mono 128k), 48 kHz (stereo AC3 skips and loses sync on TVs after seeking) |
+| AC3 / EAC3 3+ channels at 48 kHz | Stream copy |
+| AC3 / EAC3 3+ channels not at 48 kHz | Re-encode to AC3 at 48 kHz (44.1 kHz AC3 skips and loses sync on TVs) |
 | DTS / DTS-HD / TrueHD | Stream copy |
 | Language other than English/Russian | Dropped |
 

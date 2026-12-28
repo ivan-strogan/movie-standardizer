@@ -25,7 +25,7 @@ from ..ai.name_parser import ContentSkipped, _check_skip, parse
 from ..media.audio import select_audio_tracks
 from ..media.encoder import kill_active as _kill_active_encode
 from ..media.streams import analyze
-from ..pipeline.runner import _find_video, run as pipeline_run
+from ..pipeline.runner import _VIDEO_EXTS, _find_video, run as pipeline_run
 from .. import config
 from . import db as _db
 
@@ -88,6 +88,14 @@ async def list_torrents() -> dict:
         name = p.name
         if name.startswith(".") or name.startswith("__"):
             continue
+        folder_cat = cached.get(name, {}).get("category") or _categorize(name)
+        movie_files = (_collection_files(p)
+                       if p.is_dir() and not _is_done(name) and folder_cat == "movie"
+                       else [])
+        if movie_files:
+            for f in movie_files:
+                items.append(_torrent_item(f, cached.get(f.name)))
+            continue
         cached_entry = cached.get(name)
         if _is_done(name):
             items.append({
@@ -108,6 +116,48 @@ async def list_torrents() -> dict:
         })
 
     return {"items": items}
+
+
+def _torrent_item(p: Path, cached_entry: dict | None) -> dict:
+    name = p.name
+    if _is_done(name):
+        return {
+            "name":     name,
+            "path":     str(p),
+            "size_gb":  cached_entry["size_gb"] if cached_entry else None,
+            "category": "done",
+            "cached":   cached_entry is not None,
+            "original": _undone_name(name),
+        }
+    return {
+        "name":     name,
+        "path":     str(p),
+        "size_gb":  cached_entry["size_gb"] if cached_entry else None,
+        "category": cached_entry["category"] if cached_entry else _categorize(name),
+        "cached":   cached_entry is not None,
+    }
+
+
+def _collection_files(folder: Path) -> list[Path]:
+    """Video files of a multi-movie folder (e.g. a trilogy), or [] for a normal one.
+
+    Looks only one level deep (listing runs on every page load and the drive is
+    slow). A folder counts as a collection when it holds 2+ video files that are
+    each at least half the size of the largest, so a lone featurette or sample
+    does not split it.
+    """
+    try:
+        videos = [f for f in folder.iterdir()
+                  if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+                  and not f.name.startswith(".")]
+        sizes = {f: f.stat().st_size for f in videos}
+    except OSError:
+        return []
+    if not sizes:
+        return []
+    biggest = max(sizes.values())
+    main = [f for f in videos if sizes[f] >= biggest / 2]
+    return sorted(main) if len(main) >= 2 else []
 
 
 def _is_done(name: str) -> bool:
@@ -328,9 +378,9 @@ def _do_inspect(source: Path) -> dict:
 
     # Default audio selection (so UI shows sensible defaults)
     default_tracks = select_audio_tracks(probe)
-    # Map codec_arg ("ac3"/"copy") to UI action names ("encode"/"copy")
+    # Map codec_arg ("ac3"/"aac"/"copy") to UI action names ("encode"/"copy")
     default_actions = {
-        t.source_index: ("encode" if t.codec_arg == "ac3" else "copy")
+        t.source_index: ("encode" if t.codec_arg in ("ac3", "aac") else "copy")
         for t in default_tracks
     }
     # Tracks excluded by default (e.g. AAC covered by TrueHD)

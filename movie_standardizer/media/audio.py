@@ -2,7 +2,8 @@
 
 Given a ProbeResult, produces the ffmpeg -map and -c:a arguments needed to:
   - Encode AAC 5+ channel tracks to AC3 5.1 at 640kbps
-  - Stream-copy stereo/mono tracks
+  - Encode stereo/mono AC3/EAC3 to 48 kHz AAC (stereo AC3 skips on TVs)
+  - Stream-copy other stereo/mono tracks
   - Stream-copy passthrough tracks (AC3, DTS, TrueHD, EAC3)
   - Skip AAC surround when a passthrough surround already covers the same
     language slot (avoids double-encoding when a file already has AC3+AAC)
@@ -25,11 +26,12 @@ from .. import config
 class AudioOutputTrack:
     """Describes one audio track in the output file."""
     source_index: int       # ffprobe stream index in the source file
-    codec_arg:    str       # ffmpeg -c:a value: "copy" or "ac3"
+    codec_arg:    str       # ffmpeg -c:a value: "copy", "ac3" or "aac"
     bitrate_arg:  str       # ffmpeg -b:a value: "" for copy, "640k" for ac3
     title:        str       # metadata title tag to set (may be empty)
     language:     str       # metadata language tag (may be empty)
     is_default:   bool
+    out_channels: int = 0   # channels of an encoded output track (0 for copy)
 
 
 # ── Public entry point ────────────────────────────────────────────────────────
@@ -72,8 +74,8 @@ def select_audio_tracks(result: ProbeResult) -> list[AudioOutputTrack]:
                 # Passthrough surround (AC3, DTS, TrueHD, EAC3, ...)
                 output.append(_make_copy(t))
         else:
-            # Stereo / mono -- copy, unless it is AC3 at a non-48 kHz rate
-            output.append(_make_ac3(t) if t.needs_resample else _make_copy(t))
+            # Stereo / mono -- AC3/EAC3 becomes AAC, anything else is copied
+            output.append(_make_encode(t) if t.is_stereo_ac3 else _make_copy(t))
 
     return output
 
@@ -102,9 +104,9 @@ def apply_audio_overrides(
 
         lang = ov.get("language") or stream.language
 
-        # Never copy AC3/EAC3 that is not 48 kHz, even if the user chose "copy"
-        if action == "encode" or stream.needs_resample:
-            output.append(_make_ac3(stream, lang))
+        # Never copy stereo AC3 or AC3 that is not 48 kHz, even if the user chose "copy"
+        if action == "encode" or stream.needs_resample or stream.is_stereo_ac3:
+            output.append(_make_encode(stream, lang))
         else:
             output.append(_make_copy(stream, lang))
 
@@ -140,8 +142,10 @@ def build_audio_args(output_tracks: list[AudioOutputTrack]) -> list[str]:
         args += [f"-c:a:{i}", t.codec_arg]
         if t.bitrate_arg:
             args += [f"-b:a:{i}", t.bitrate_arg]
-        if t.codec_arg == "ac3":
+        if t.codec_arg in ("ac3", "aac"):
             args += [f"-ar:a:{i}", str(config.AC3_SAMPLE_RATE)]
+            if t.out_channels:
+                args += [f"-ac:a:{i}", str(t.out_channels)]
         if t.language:
             args += [f"-metadata:s:a:{i}", f"language={t.language}"]
         if t.title:
@@ -153,6 +157,11 @@ def build_audio_args(output_tracks: list[AudioOutputTrack]) -> list[str]:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+def _make_encode(t: AudioStream, lang: str | None = None) -> AudioOutputTrack:
+    """AC3 for 3+ channels, AAC for stereo/mono."""
+    return _make_aac(t, lang) if t.channels <= 2 else _make_ac3(t, lang)
+
+
 def _make_ac3(t: AudioStream, lang: str | None = None) -> AudioOutputTrack:
     lang = t.language if lang is None else lang
     # AC3 tops out at 5.1: ffmpeg downmixes 6.1/7.1 sources when encoding
@@ -160,15 +169,26 @@ def _make_ac3(t: AudioStream, lang: str | None = None) -> AudioOutputTrack:
     return AudioOutputTrack(
         source_index = t.index,
         codec_arg    = "ac3",
-        bitrate_arg  = _ac3_bitrate(t),
+        bitrate_arg  = config.AC3_BITRATE,
         title        = track_title(lang, "ac3", out_channels),
         language     = lang,
         is_default   = t.is_default,
+        out_channels = out_channels,
     )
 
 
-def _ac3_bitrate(t: AudioStream) -> str:
-    return config.AC3_BITRATE if t.is_surround else config.AC3_STEREO_BITRATE
+def _make_aac(t: AudioStream, lang: str | None = None) -> AudioOutputTrack:
+    lang = t.language if lang is None else lang
+    return AudioOutputTrack(
+        source_index = t.index,
+        codec_arg    = "aac",
+        bitrate_arg  = (config.AAC_STEREO_BITRATE if t.channels == 2
+                        else config.AAC_MONO_BITRATE),
+        title        = track_title(lang, "aac", t.channels),
+        language     = lang,
+        is_default   = t.is_default,
+        out_channels = t.channels,
+    )
 
 
 def _make_copy(t: AudioStream, lang: str | None = None) -> AudioOutputTrack:

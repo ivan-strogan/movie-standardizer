@@ -18,6 +18,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+from . import framerate, verify
 from .audio import AudioOutputTrack, build_audio_args
 from .streams import ProbeResult
 from .. import config
@@ -114,7 +115,12 @@ def encode(
     if _check_killed():
         return False
 
-    cmd = _build_command(input_path, tmp_path, audio_tracks, result, crf, subtitle_overrides, movie_title)
+    src_fps    = framerate.parse_rate(result.video.fps)
+    fps_target = framerate.target_rate(src_fps)
+    print(f"  Frame rate: {framerate.describe(src_fps, fps_target)}", flush=True)
+
+    cmd = _build_command(input_path, tmp_path, audio_tracks, result, crf,
+                         subtitle_overrides, movie_title, fps_target)
 
     if dry_run:
         print(f"  [dry-run] CRF={crf} codec={source_codec}")
@@ -148,6 +154,12 @@ def encode(
         return False
 
     print(f"\r{' ' * 80}\r", end="", flush=True)
+    ok, reason = verify.verify(input_path, tmp_path, duration_secs,
+                               len(result.audio), expected_audio=audio_tracks)
+    if not ok:
+        _cleanup(tmp_path)
+        print(f"  ERROR: output failed verification: {reason}", flush=True)
+        return False
     tmp_path.rename(output_path)
     out_mb = output_path.stat().st_size / (1024 * 1024)
     ratio  = output_path.stat().st_size / input_size if input_size > 0 else 0
@@ -167,6 +179,7 @@ def _build_command(
     crf:                int,
     subtitle_overrides: list[dict] | None = None,
     movie_title:        str | None = None,
+    fps_target:         str | None = None,
 ) -> list[str]:
     cmd = [
         config.FFMPEG_BIN,
@@ -191,6 +204,7 @@ def _build_command(
         "-preset",      str(config.PRESET),
         "-svtav1-params", config.SVTAV1_PARAMS,
     ]
+    cmd += framerate.filter_args(fps_target)
 
     cmd += [
         "-map_metadata", "0",

@@ -35,9 +35,44 @@ def test_eac3_44k_is_reencoded_to_ac3():
     assert _codecs(tracks) == [("ac3", "640k")]
 
 
-def test_stereo_ac3_44k_gets_stereo_bitrate():
+def test_stereo_ac3_44k_becomes_aac():
     tracks = select_audio_tracks(_probe(_audio(1, "ac3", 2, 44100)))
-    assert _codecs(tracks) == [("ac3", "192k")]
+    assert _codecs(tracks) == [("aac", "192k")]
+
+
+def test_stereo_ac3_48k_becomes_aac():
+    tracks = select_audio_tracks(_probe(_audio(1, "ac3", 2, 48000)))
+    assert _codecs(tracks) == [("aac", "192k")]
+
+
+def test_stereo_eac3_becomes_aac():
+    tracks = select_audio_tracks(_probe(_audio(1, "eac3", 2, 48000)))
+    assert _codecs(tracks) == [("aac", "192k")]
+
+
+def test_mono_ac3_becomes_aac_128k():
+    tracks = select_audio_tracks(_probe(_audio(1, "ac3", 1, 48000)))
+    assert _codecs(tracks) == [("aac", "128k")]
+
+
+def test_aac_stereo_title_and_args():
+    tracks = select_audio_tracks(_probe(_audio(1, "ac3", 2, 48000)))
+    assert tracks[0].title == "English AAC 2.0"
+    args = build_audio_args(tracks)
+    assert args[args.index("-c:a:0") + 1] == "aac"
+    assert args[args.index("-ar:a:0") + 1] == "48000"
+    assert args[args.index("-ac:a:0") + 1] == "2"
+
+
+def test_override_copy_cannot_keep_stereo_ac3():
+    probe = _probe(_audio(1, "ac3", 2, 48000))
+    tracks = apply_audio_overrides(probe, [{"source_index": 1, "action": "copy"}])
+    assert _codecs(tracks) == [("aac", "192k")]
+
+
+def test_surround_ac3_args_pin_channels():
+    args = build_audio_args(select_audio_tracks(_probe(_audio(1, "ac3", 8, 44100))))
+    assert args[args.index("-ac:a:0") + 1] == "6"
 
 
 def test_stereo_aac_44k_is_still_copied():
