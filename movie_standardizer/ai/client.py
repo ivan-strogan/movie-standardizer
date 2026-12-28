@@ -8,9 +8,11 @@ and returns a final reply.
 from __future__ import annotations
 
 import json
+import time
 
 import ollama
 
+from . import modellog
 from . import tools as _tools
 from .. import config
 
@@ -50,31 +52,41 @@ class AIClient:
             {"role": "system",  "content": system},
             {"role": "user",    "content": message},
         ]
+        started = time.time()
+        reply = ""
+        err = None
+        try:
+            while True:
+                response = self._client.chat(
+                    model=self._model,
+                    messages=messages,
+                    tools=_tools.TOOLS,
+                    think=False,
+                )
+                msg = response.message
 
-        while True:
-            response = self._client.chat(
-                model=self._model,
-                messages=messages,
-                tools=_tools.TOOLS,
-                think=False,
-            )
-            msg = response.message
+                if not msg.tool_calls:
+                    reply = (msg.content or "").strip()
+                    return reply
 
-            if not msg.tool_calls:
-                return (msg.content or "").strip()
-
-            # Append assistant turn and execute each tool call
-            messages.append({
-                "role": "assistant",
-                "content": msg.content or "",
-                "tool_calls": msg.tool_calls,
-            })
-
-            for tc in msg.tool_calls:
-                name   = tc.function.name
-                args   = dict(tc.function.arguments) if tc.function.arguments else {}
-                result = _tools.dispatch(name, args)
+                # Append assistant turn and execute each tool call
                 messages.append({
-                    "role":    "tool",
-                    "content": json.dumps(result, default=str),
+                    "role": "assistant",
+                    "content": msg.content or "",
+                    "tool_calls": msg.tool_calls,
                 })
+
+                for tc in msg.tool_calls:
+                    name   = tc.function.name
+                    args   = dict(tc.function.arguments) if tc.function.arguments else {}
+                    result = _tools.dispatch(name, args)
+                    messages.append({
+                        "role":    "tool",
+                        "content": json.dumps(result, default=str),
+                    })
+        except Exception as e:
+            err = str(e)
+            raise
+        finally:
+            modellog.record("agent", messages, "", reply, started=started,
+                            think=False, error=err)

@@ -20,6 +20,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..ai import modellog
 from ..ai.client import check_ollama as _check_ollama
 from ..ai.name_parser import ContentSkipped, _check_skip, parse
 from ..media.audio import select_audio_tracks
@@ -899,18 +900,21 @@ def _classify_movies(names: list[str]) -> tuple[list[str], str]:
         _log(f"[call1] chunk {chunk_idx + 1}/{len(chunks)} ({len(chunk)} items)")
         indexed = {str(i): _URL_PREFIX.sub("", name)[:300] for i, name in enumerate(chunk)}
         _log(f"[call1] input: {json.dumps(indexed)}")
+        thinking_buf = ""
+        reply_buf = ""
+        err1 = None
+        t0 = time.time()
+        messages1 = [
+            {"role": "system", "content": call1_prompt},
+            {"role": "user",   "content": json.dumps(indexed)},
+        ]
         try:
-            thinking_buf = ""
-            reply_buf = ""
             for stream_chunk in ollama.Client().chat(
                 model=config.OLLAMA_MODEL,
                 think=True,
                 options={"num_ctx": 16384},
                 stream=True,
-                messages=[
-                    {"role": "system", "content": call1_prompt},
-                    {"role": "user",   "content": json.dumps(indexed)},
-                ],
+                messages=messages1,
             ):
                 t = getattr(stream_chunk.message, "thinking", None) or ""
                 if t:
@@ -958,8 +962,13 @@ def _classify_movies(names: list[str]) -> tuple[list[str], str]:
             unsure.extend(chunk_unsure)
 
         except Exception as e:
+            err1 = str(e)
             _log(f"[call1] chunk {chunk_idx + 1} ERROR: {e} — treating all as UNSURE (not movie)")
             unsure.extend(chunk)  # safe fallback: go to Call 2 with web search
+        finally:
+            modellog.record("classify_call1", messages1, thinking_buf, reply_buf,
+                            started=t0, options={"num_ctx": 16384}, think=True, error=err1,
+                            extra={"chunk": chunk_idx + 1, "chunks": len(chunks), "names": chunk})
 
     _log(f"[call1] TOTAL: movies={len(movies_from_call1)} unsure={len(unsure)}")
 
@@ -1010,16 +1019,19 @@ def _classify_movies(names: list[str]) -> tuple[list[str], str]:
         _log(f"[call2] chunk {c2_idx + 1}: sending to AI")
         reply2 = ""
         thinking_buf2 = ""
+        err2 = None
+        t0 = time.time()
+        messages2 = [
+            {"role": "system", "content": call2_prompt},
+            {"role": "user",   "content": user_content},
+        ]
         try:
             for msg in ollama.Client().chat(
                 model=config.OLLAMA_MODEL,
                 think=True,
                 options={"num_ctx": 16384},
                 stream=True,
-                messages=[
-                    {"role": "system", "content": call2_prompt},
-                    {"role": "user",   "content": user_content},
-                ],
+                messages=messages2,
             ):
                 t = getattr(msg.message, "thinking", None) or ""
                 if t:
@@ -1052,7 +1064,13 @@ def _classify_movies(names: list[str]) -> tuple[list[str], str]:
             movies_from_call2.extend(chunk_movies2)
 
         except Exception as e:
+            err2 = str(e)
             _log(f"[call2] chunk {c2_idx + 1} ERROR: {e} — skipping chunk (safe fallback)")
+        finally:
+            modellog.record("classify_call2", messages2, thinking_buf2, reply2,
+                            started=t0, options={"num_ctx": 16384}, think=True, error=err2,
+                            extra={"chunk": c2_idx + 1, "chunks": len(unsure_chunks),
+                                   "names": c2_chunk, "search_results": search_data})
 
     # Remove anything the AI miscounted as a movie but is clearly a TV episode
     _TV_EPISODE = _re.compile(r"\bS\d{1,2}E\d{1,2}\b|\(s\d{2}\)", _re.IGNORECASE)
@@ -1085,38 +1103,42 @@ def _classify_others(names: list[str]) -> dict[str, str]:
 
     _url_prefix = re.compile(r"^(?:https?://|www\.)\S+\s*-\s*", re.IGNORECASE)
     indexed = {str(i): _url_prefix.sub("", name)[:300] for i, name in enumerate(names)}
+    reply = ""
+    err = None
+    t0 = time.time()
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You receive a JSON object mapping numeric keys to folder/file names.\n"
+                "Return ONLY valid JSON mapping each key to its category.\n"
+                'Example: {"0": "music", "1": "tv", "2": "software", "3": "other"}\n'
+                "Categories:\n"
+                "  tv       — TV series, episodes, seasons\n"
+                "  concert  — live music performance video\n"
+                "  music    — music albums, artist discographies, audio files, vinyl rips, soundtracks\n"
+                "  software — applications, games, tools\n"
+                "  other    — books, documents, or anything else"
+            ),
+        },
+        {"role": "user", "content": json.dumps(indexed)},
+    ]
     try:
-        response = ollama.Client().chat(
-            model=config.OLLAMA_MODEL,
-            think=False,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You receive a JSON object mapping numeric keys to folder/file names.\n"
-                        "Return ONLY valid JSON mapping each key to its category.\n"
-                        'Example: {"0": "music", "1": "tv", "2": "software", "3": "other"}\n'
-                        "Categories:\n"
-                        "  tv       — TV series, episodes, seasons\n"
-                        "  concert  — live music performance video\n"
-                        "  music    — music albums, artist discographies, audio files, vinyl rips, soundtracks\n"
-                        "  software — applications, games, tools\n"
-                        "  other    — books, documents, or anything else"
-                    ),
-                },
-                {"role": "user", "content": json.dumps(indexed)},
-            ],
-        )
+        response = ollama.Client().chat(model=config.OLLAMA_MODEL, think=False, messages=messages)
         reply = (response.message.content or "").strip()
-        reply = re.sub(r"^```[a-z]*\s*", "", reply)
-        reply = re.sub(r"\s*```$", "", reply.strip())
-        m = re.search(r"\{.*\}", reply, re.DOTALL)
-        data = json.loads(m.group() if m else reply)
+        body = re.sub(r"^```[a-z]*\s*", "", reply)
+        body = re.sub(r"\s*```$", "", body.strip())
+        m = re.search(r"\{.*\}", body, re.DOTALL)
+        data = json.loads(m.group() if m else body)
         valid = {"tv", "concert", "music", "software", "other"}
         return {name: (data.get(str(i), "other") if data.get(str(i)) in valid else "other")
                 for i, name in enumerate(names)}
-    except Exception:
+    except Exception as e:
+        err = str(e)
         return {n: _categorize(n) for n in names}
+    finally:
+        modellog.record("classify_others", messages, "", reply, started=t0,
+                        think=False, error=err, extra={"names": names})
 
 
 def _categorize(name: str) -> str:
