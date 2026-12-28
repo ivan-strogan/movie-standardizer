@@ -66,6 +66,7 @@ def encode(
     dry_run:            bool = False,
     on_progress=None,
     subtitle_overrides: list[dict] | None = None,
+    movie_title:        str | None = None,
 ) -> bool:
     """Encode result.path -> output_path.
 
@@ -113,7 +114,7 @@ def encode(
     if _check_killed():
         return False
 
-    cmd = _build_command(input_path, tmp_path, audio_tracks, result, crf, subtitle_overrides)
+    cmd = _build_command(input_path, tmp_path, audio_tracks, result, crf, subtitle_overrides, movie_title)
 
     if dry_run:
         print(f"  [dry-run] CRF={crf} codec={source_codec}")
@@ -165,6 +166,7 @@ def _build_command(
     result:             ProbeResult,
     crf:                int,
     subtitle_overrides: list[dict] | None = None,
+    movie_title:        str | None = None,
 ) -> list[str]:
     cmd = [
         config.FFMPEG_BIN,
@@ -193,9 +195,10 @@ def _build_command(
     cmd += [
         "-map_metadata", "0",
         "-map_chapters", "0",
-        "-y",
-        str(output_path),
     ]
+    if movie_title:
+        cmd += ["-metadata", f"title={movie_title}"]
+    cmd += ["-y", str(output_path)]
 
     return cmd
 
