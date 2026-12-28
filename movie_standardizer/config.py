@@ -77,7 +77,10 @@ SURROUND_PASSTHROUGH = {"ac3", "eac3", "dts", "truehd", "mlp", "dts-hd", "dca"}
 AAC_TRANSCODE_CODECS = {"aac", "mp3", "vorbis", "opus"}
 
 AC3_BITRATE = "640k"
-AC3_STEREO_BITRATE = "192k"   # stereo/mono AC3 re-encodes (e.g. resampling a 44.1 kHz stereo AC3)
+# Stereo and mono are AAC, not AC3: stereo AC3 skips and loses sync after
+# seeking on TVs, stereo AAC plays correctly. AC3 is only for 3+ channels.
+AAC_STEREO_BITRATE = "192k"
+AAC_MONO_BITRATE   = "128k"
 
 # AC3 must be 48 kHz: TVs/receivers glitch on 44.1 kHz AC3 (audio skips, loses sync).
 AC3_SAMPLE_RATE = 48000

@@ -1189,7 +1189,7 @@ function renderInspectCard(insp) {
         </select>
         <select class="stream-action-select ${actionClass}" onchange="setAudioAction(${jsArg(insp.path)},${i},this.value)">
           <option value="copy"    ${a.action==='copy'?'selected':''}>Copy</option>
-          <option value="encode"  ${a.action==='encode'?'selected':''}>Encode -> AC3</option>
+          <option value="encode"  ${a.action==='encode'?'selected':''}>Encode (AC3 / AAC stereo)</option>
           <option value="exclude" ${a.action==='exclude'?'selected':''}>Exclude</option>
         </select>
       </div>`;

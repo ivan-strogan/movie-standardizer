@@ -63,10 +63,16 @@ class AudioStream:
         )
 
     @property
+    def is_stereo_ac3(self) -> bool:
+        """Stereo/mono AC3/EAC3: becomes AAC. (0 channels = unknown: left alone.)"""
+        return self.codec.lower() in ("ac3", "eac3") and 1 <= self.channels <= 2
+
+    @property
     def needs_resample(self) -> bool:
-        """True for AC3/EAC3 not at 48 kHz: copying it would keep the bad rate."""
+        """True for 3+ channel AC3/EAC3 not at 48 kHz: copying it would keep the bad rate."""
         return (
             self.codec.lower() in ("ac3", "eac3")
+            and self.channels > 2
             and self.sample_rate not in (0, config.AC3_SAMPLE_RATE)
         )
 
@@ -77,6 +83,8 @@ class AudioStream:
 
     @property
     def action(self) -> str:
+        if self.is_stereo_ac3:
+            return "encode->aac"
         if self.needs_ac3_encode or self.needs_resample:
             return "encode->ac3"
         return "copy"
